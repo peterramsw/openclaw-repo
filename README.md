@@ -1,5 +1,7 @@
 # 🦞 OpenClaw — Personal AI Assistant
 
+> Peter fork note: this repository is a clean, non-fork rebuild from `openclaw/openclaw` `v2026.3.8`, plus Peter-specific carry patches documented in [`PETER_FORK_NOTES.md`](PETER_FORK_NOTES.md).
+
 <p align="center">
     <picture>
         <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/openclaw/openclaw/main/docs/assets/openclaw-logo-text-dark.png">
