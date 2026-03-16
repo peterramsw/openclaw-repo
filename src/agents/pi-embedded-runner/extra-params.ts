@@ -78,6 +78,7 @@ type CacheRetentionStreamOptions = Partial<SimpleStreamOptions> & {
   topK?: number;
   minP?: number;
   repetitionPenalty?: number;
+  enableThinking?: boolean;
 };
 
 function createStreamFnWithExtraParams(
@@ -110,6 +111,14 @@ function createStreamFnWithExtraParams(
   }
   if (typeof extraParams.repetitionPenalty === "number") {
     streamParams.repetitionPenalty = extraParams.repetitionPenalty;
+  }
+  const resolvedEnableThinking = resolveAliasedParamValue(
+    [extraParams],
+    "enable_thinking",
+    "enableThinking",
+  );
+  if (typeof resolvedEnableThinking === "boolean") {
+    streamParams.enableThinking = resolvedEnableThinking;
   }
   const transport = extraParams.transport;
   if (transport === "sse" || transport === "websocket" || transport === "auto") {
@@ -144,7 +153,8 @@ function createStreamFnWithExtraParams(
     typeof extraParams.presencePenalty === "number" ||
     typeof extraParams.topK === "number" ||
     typeof extraParams.minP === "number" ||
-    typeof extraParams.repetitionPenalty === "number";
+    typeof extraParams.repetitionPenalty === "number" ||
+    typeof resolvedEnableThinking === "boolean";
 
   if (Object.keys(streamParams).length === 0 && !providerRouting && !hasPayloadSamplingInjection) {
     return undefined;
@@ -185,6 +195,12 @@ function createStreamFnWithExtraParams(
       (options as { repetitionPenalty?: unknown }).repetitionPenalty !== undefined
         ? (options as { repetitionPenalty?: unknown }).repetitionPenalty
         : extraParams?.repetitionPenalty;
+    const injectedEnableThinking =
+      options &&
+      typeof options === "object" &&
+      (options as { enableThinking?: unknown }).enableThinking !== undefined
+        ? (options as { enableThinking?: unknown }).enableThinking
+        : resolvedEnableThinking;
 
     // When provider routing is configured, inject it into model.compat so
     // pi-ai picks it up via model.compat.openRouterRouting.
@@ -217,6 +233,18 @@ function createStreamFnWithExtraParams(
             obj.repetition_penalty === undefined
           ) {
             obj.repetition_penalty = injectedRepetitionPenalty;
+          }
+          if (typeof injectedEnableThinking === "boolean") {
+            const existing =
+              obj.chat_template_kwargs && typeof obj.chat_template_kwargs === "object"
+                ? (obj.chat_template_kwargs as Record<string, unknown>)
+                : undefined;
+            if (existing?.enable_thinking === undefined) {
+              obj.chat_template_kwargs = {
+                ...existing,
+                enable_thinking: injectedEnableThinking,
+              };
+            }
           }
         }
         if (typeof originalOnPayload === "function") {

@@ -390,6 +390,105 @@ describe("applyExtraParamsToAgent", () => {
     expect(payload.repetition_penalty).toBe(1.2);
   });
 
+  it("injects configured enableThinking into chat_template_kwargs for openai-completions payloads", () => {
+    const payload = runResponsesPayloadMutationCase({
+      applyProvider: "bifrost",
+      applyModelId: "vllm/Sehyo/Qwen3.5-35B-A3B-NVFP4",
+      cfg: {
+        agents: {
+          defaults: {
+            models: {
+              "bifrost/vllm/Sehyo/Qwen3.5-35B-A3B-NVFP4": {
+                params: {
+                  enableThinking: true,
+                },
+              },
+            },
+          },
+        },
+      },
+      model: {
+        api: "openai-completions",
+        provider: "bifrost",
+        id: "vllm/Sehyo/Qwen3.5-35B-A3B-NVFP4",
+      } as Model<"openai-completions">,
+      payload: {},
+    });
+
+    expect(payload.chat_template_kwargs).toEqual({
+      enable_thinking: true,
+    });
+  });
+
+  it("preserves caller-provided chat_template_kwargs.enable_thinking", () => {
+    const payload = runResponsesPayloadMutationCase({
+      applyProvider: "bifrost",
+      applyModelId: "vllm/Sehyo/Qwen3.5-35B-A3B-NVFP4",
+      cfg: {
+        agents: {
+          defaults: {
+            models: {
+              "bifrost/vllm/Sehyo/Qwen3.5-35B-A3B-NVFP4": {
+                params: {
+                  enableThinking: true,
+                },
+              },
+            },
+          },
+        },
+      },
+      model: {
+        api: "openai-completions",
+        provider: "bifrost",
+        id: "vllm/Sehyo/Qwen3.5-35B-A3B-NVFP4",
+      } as Model<"openai-completions">,
+      payload: {
+        chat_template_kwargs: {
+          enable_thinking: false,
+          foo: "bar",
+        },
+      },
+    });
+
+    expect(payload.chat_template_kwargs).toEqual({
+      enable_thinking: false,
+      foo: "bar",
+    });
+  });
+
+  it("lets runtime options override configured enableThinking", () => {
+    const payload = runResponsesPayloadMutationCase({
+      applyProvider: "bifrost",
+      applyModelId: "vllm/Sehyo/Qwen3.5-35B-A3B-NVFP4",
+      cfg: {
+        agents: {
+          defaults: {
+            models: {
+              "bifrost/vllm/Sehyo/Qwen3.5-35B-A3B-NVFP4": {
+                params: {
+                  enableThinking: false,
+                },
+              },
+            },
+          },
+        },
+      },
+      model: {
+        api: "openai-completions",
+        provider: "bifrost",
+        id: "vllm/Sehyo/Qwen3.5-35B-A3B-NVFP4",
+      } as Model<"openai-completions">,
+      options: {
+        enableThinking: true,
+      } as SimpleStreamOptions,
+      payload: {},
+    });
+
+    expect(payload.chat_template_kwargs).toEqual({
+      enable_thinking: true,
+    });
+  });
+
   it("does not inject reasoning when thinkingLevel is off (default) for OpenRouter", () => {
     // Regression: "off" is a truthy string, so the old code injected
     // reasoning: { effort: "none" }, causing a 400 on models that require
