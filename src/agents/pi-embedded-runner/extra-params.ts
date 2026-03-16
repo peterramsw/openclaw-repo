@@ -73,6 +73,11 @@ export function resolveExtraParams(params: {
 type CacheRetentionStreamOptions = Partial<SimpleStreamOptions> & {
   cacheRetention?: "none" | "short" | "long";
   openaiWsWarmup?: boolean;
+  topP?: number;
+  presencePenalty?: number;
+  topK?: number;
+  minP?: number;
+  repetitionPenalty?: number;
 };
 
 function createStreamFnWithExtraParams(
@@ -92,10 +97,19 @@ function createStreamFnWithExtraParams(
     streamParams.maxTokens = extraParams.maxTokens;
   }
   if (typeof extraParams.topP === "number") {
-    (streamParams as Record<string, unknown>).topP = extraParams.topP;
+    streamParams.topP = extraParams.topP;
   }
   if (typeof extraParams.presencePenalty === "number") {
-    (streamParams as Record<string, unknown>).presencePenalty = extraParams.presencePenalty;
+    streamParams.presencePenalty = extraParams.presencePenalty;
+  }
+  if (typeof extraParams.topK === "number") {
+    streamParams.topK = extraParams.topK;
+  }
+  if (typeof extraParams.minP === "number") {
+    streamParams.minP = extraParams.minP;
+  }
+  if (typeof extraParams.repetitionPenalty === "number") {
+    streamParams.repetitionPenalty = extraParams.repetitionPenalty;
   }
   const transport = extraParams.transport;
   if (transport === "sse" || transport === "websocket" || transport === "auto") {
@@ -125,7 +139,14 @@ function createStreamFnWithExtraParams(
       ? (extraParams.provider as Record<string, unknown>)
       : undefined;
 
-  if (Object.keys(streamParams).length === 0 && !providerRouting) {
+  const hasPayloadSamplingInjection =
+    typeof extraParams.topP === "number" ||
+    typeof extraParams.presencePenalty === "number" ||
+    typeof extraParams.topK === "number" ||
+    typeof extraParams.minP === "number" ||
+    typeof extraParams.repetitionPenalty === "number";
+
+  if (Object.keys(streamParams).length === 0 && !providerRouting && !hasPayloadSamplingInjection) {
     return undefined;
   }
 
@@ -150,6 +171,20 @@ function createStreamFnWithExtraParams(
       (options as { presencePenalty?: unknown }).presencePenalty !== undefined
         ? (options as { presencePenalty?: unknown }).presencePenalty
         : extraParams?.presencePenalty;
+    const injectedTopK =
+      options && typeof options === "object" && (options as { topK?: unknown }).topK !== undefined
+        ? (options as { topK?: unknown }).topK
+        : extraParams?.topK;
+    const injectedMinP =
+      options && typeof options === "object" && (options as { minP?: unknown }).minP !== undefined
+        ? (options as { minP?: unknown }).minP
+        : extraParams?.minP;
+    const injectedRepetitionPenalty =
+      options &&
+      typeof options === "object" &&
+      (options as { repetitionPenalty?: unknown }).repetitionPenalty !== undefined
+        ? (options as { repetitionPenalty?: unknown }).repetitionPenalty
+        : extraParams?.repetitionPenalty;
 
     // When provider routing is configured, inject it into model.compat so
     // pi-ai picks it up via model.compat.openRouterRouting.
@@ -170,6 +205,18 @@ function createStreamFnWithExtraParams(
           }
           if (typeof injectedPresencePenalty === "number" && obj.presence_penalty === undefined) {
             obj.presence_penalty = injectedPresencePenalty;
+          }
+          if (typeof injectedTopK === "number" && obj.top_k === undefined) {
+            obj.top_k = injectedTopK;
+          }
+          if (typeof injectedMinP === "number" && obj.min_p === undefined) {
+            obj.min_p = injectedMinP;
+          }
+          if (
+            typeof injectedRepetitionPenalty === "number" &&
+            obj.repetition_penalty === undefined
+          ) {
+            obj.repetition_penalty = injectedRepetitionPenalty;
           }
         }
         if (typeof originalOnPayload === "function") {

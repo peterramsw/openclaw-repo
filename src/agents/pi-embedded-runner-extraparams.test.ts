@@ -269,6 +269,127 @@ describe("applyExtraParamsToAgent", () => {
     return calls[0]?.headers;
   }
 
+  it("injects configured Qwen sampling params into openai-completions payloads", () => {
+    const payload = runResponsesPayloadMutationCase({
+      applyProvider: "bifrost",
+      applyModelId: "vllm/Sehyo/Qwen3.5-35B-A3B-NVFP4",
+      cfg: {
+        agents: {
+          defaults: {
+            models: {
+              "bifrost/vllm/Sehyo/Qwen3.5-35B-A3B-NVFP4": {
+                params: {
+                  topP: 0.8,
+                  topK: 20,
+                  minP: 0.0,
+                  presencePenalty: 1.5,
+                  repetitionPenalty: 1.0,
+                },
+              },
+            },
+          },
+        },
+      },
+      model: {
+        api: "openai-completions",
+        provider: "bifrost",
+        id: "vllm/Sehyo/Qwen3.5-35B-A3B-NVFP4",
+      } as Model<"openai-completions">,
+      payload: {},
+    });
+
+    expect(payload.top_p).toBe(0.8);
+    expect(payload.top_k).toBe(20);
+    expect(payload.min_p).toBe(0.0);
+    expect(payload.presence_penalty).toBe(1.5);
+    expect(payload.repetition_penalty).toBe(1.0);
+  });
+
+  it("preserves caller-provided openai-completions sampling params", () => {
+    const payload = runResponsesPayloadMutationCase({
+      applyProvider: "bifrost",
+      applyModelId: "vllm/Sehyo/Qwen3.5-35B-A3B-NVFP4",
+      cfg: {
+        agents: {
+          defaults: {
+            models: {
+              "bifrost/vllm/Sehyo/Qwen3.5-35B-A3B-NVFP4": {
+                params: {
+                  topP: 0.8,
+                  topK: 20,
+                  minP: 0.0,
+                  presencePenalty: 1.5,
+                  repetitionPenalty: 1.0,
+                },
+              },
+            },
+          },
+        },
+      },
+      model: {
+        api: "openai-completions",
+        provider: "bifrost",
+        id: "vllm/Sehyo/Qwen3.5-35B-A3B-NVFP4",
+      } as Model<"openai-completions">,
+      payload: {
+        top_p: 0.95,
+        top_k: 40,
+        min_p: 0.05,
+        presence_penalty: 2.0,
+        repetition_penalty: 1.1,
+      },
+    });
+
+    expect(payload.top_p).toBe(0.95);
+    expect(payload.top_k).toBe(40);
+    expect(payload.min_p).toBe(0.05);
+    expect(payload.presence_penalty).toBe(2.0);
+    expect(payload.repetition_penalty).toBe(1.1);
+  });
+
+  it("lets runtime options override configured Qwen sampling params", () => {
+    const payload = runResponsesPayloadMutationCase({
+      applyProvider: "bifrost",
+      applyModelId: "vllm/Sehyo/Qwen3.5-35B-A3B-NVFP4",
+      cfg: {
+        agents: {
+          defaults: {
+            models: {
+              "bifrost/vllm/Sehyo/Qwen3.5-35B-A3B-NVFP4": {
+                params: {
+                  topP: 0.8,
+                  topK: 20,
+                  minP: 0.0,
+                  presencePenalty: 1.5,
+                  repetitionPenalty: 1.0,
+                },
+              },
+            },
+          },
+        },
+      },
+      model: {
+        api: "openai-completions",
+        provider: "bifrost",
+        id: "vllm/Sehyo/Qwen3.5-35B-A3B-NVFP4",
+      } as Model<"openai-completions">,
+      options: {
+        topP: 0.95,
+        topK: 32,
+        minP: 0.03,
+        presencePenalty: 0.5,
+        repetitionPenalty: 1.2,
+      } as unknown as SimpleStreamOptions,
+      payload: {},
+    });
+
+    expect(payload.top_p).toBe(0.95);
+    expect(payload.top_k).toBe(32);
+    expect(payload.min_p).toBe(0.03);
+    expect(payload.presence_penalty).toBe(0.5);
+    expect(payload.repetition_penalty).toBe(1.2);
+  });
+
   it("does not inject reasoning when thinkingLevel is off (default) for OpenRouter", () => {
     // Regression: "off" is a truthy string, so the old code injected
     // reasoning: { effort: "none" }, causing a 400 on models that require
