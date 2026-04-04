@@ -216,23 +216,23 @@ function expectCallerDispatcherPreserved(callIndexes: number[], dispatcher: unkn
   }
 }
 
-async function expectNoStickyRetryWithSameDispatcher(params: {
+async function expectConfiguredRetryStaysOnSameDispatcher(params: {
   resolved: ReturnType<typeof resolveTelegramFetchOrThrow>;
   expectedAgentCtor: typeof ProxyAgentCtor | typeof EnvHttpProxyAgentCtor;
   field: "connect" | "proxyTls" | "requestTls";
 }) {
-  await expect(params.resolved("https://api.telegram.org/botx/sendMessage")).rejects.toThrow(
-    "fetch failed",
-  );
+  await params.resolved("https://api.telegram.org/botx/sendMessage");
   await params.resolved("https://api.telegram.org/botx/sendChatAction");
 
-  expect(undiciFetch).toHaveBeenCalledTimes(2);
+  expect(undiciFetch).toHaveBeenCalledTimes(3);
   expect(params.expectedAgentCtor).toHaveBeenCalledTimes(1);
 
   const firstDispatcher = getDispatcherFromUndiciCall(1);
   const secondDispatcher = getDispatcherFromUndiciCall(2);
+  const thirdDispatcher = getDispatcherFromUndiciCall(3);
 
   expect(firstDispatcher).toBe(secondDispatcher);
+  expect(secondDispatcher).toBe(thirdDispatcher);
   expectStickyAutoSelectDispatcher(firstDispatcher, params.field);
   expect(firstDispatcher?.options?.[params.field]?.family).not.toBe(4);
 }
@@ -394,11 +394,11 @@ describe("resolveTelegramFetch", () => {
     );
   });
 
-  it("does not blind-retry when sticky IPv4 fallback is disallowed for explicit proxy paths", async () => {
+  it("retries on the same dispatcher when explicit proxy network config disallows sticky IPv4 fallback", async () => {
     const { makeProxyFetch } = await import("./proxy.js");
     const proxyFetch = makeProxyFetch("http://127.0.0.1:7890");
     ProxyAgentCtor.mockClear();
-    primeStickyFallbackRetry("EHOSTUNREACH", 1);
+    primeStickyFallbackRetry("EHOSTUNREACH", 2);
 
     const resolved = resolveTelegramFetchOrThrow(proxyFetch, {
       network: {
@@ -407,16 +407,16 @@ describe("resolveTelegramFetch", () => {
       },
     });
 
-    await expectNoStickyRetryWithSameDispatcher({
+    await expectConfiguredRetryStaysOnSameDispatcher({
       resolved,
       expectedAgentCtor: ProxyAgentCtor,
       field: "requestTls",
     });
   });
 
-  it("does not blind-retry when sticky IPv4 fallback is disallowed for env proxy paths", async () => {
+  it("retries on the same dispatcher when env-proxy network config disallows sticky IPv4 fallback", async () => {
     vi.stubEnv("HTTPS_PROXY", "http://127.0.0.1:7890");
-    primeStickyFallbackRetry("EHOSTUNREACH", 1);
+    primeStickyFallbackRetry("EHOSTUNREACH", 2);
 
     const resolved = resolveTelegramFetchOrThrow(undefined, {
       network: {
@@ -425,19 +425,16 @@ describe("resolveTelegramFetch", () => {
       },
     });
 
-    await expectNoStickyRetryWithSameDispatcher({
+    await expectConfiguredRetryStaysOnSameDispatcher({
       resolved,
       expectedAgentCtor: EnvHttpProxyAgentCtor,
       field: "connect",
     });
   });
 
-  it("treats ALL_PROXY-only env as direct transport and arms sticky IPv4 fallback", async () => {
+  it("treats ALL_PROXY-only env as direct transport and preserves explicit network config on retry", async () => {
     vi.stubEnv("ALL_PROXY", "socks5://127.0.0.1:1080");
-    undiciFetch
-      .mockRejectedValueOnce(buildFetchFallbackError("EHOSTUNREACH"))
-      .mockResolvedValueOnce({ ok: true } as Response)
-      .mockResolvedValueOnce({ ok: true } as Response);
+    primeStickyFallbackRetry("EHOSTUNREACH", 2);
 
     const transport = resolveTelegramTransport(undefined, {
       network: {
@@ -451,13 +448,12 @@ describe("resolveTelegramFetch", () => {
     await resolved("https://api.telegram.org/botx/sendChatAction");
 
     expect(EnvHttpProxyAgentCtor).not.toHaveBeenCalled();
-    expect(AgentCtor).toHaveBeenCalledTimes(2);
-
-    expectPinnedIpv4ConnectDispatcher({
-      firstCall: 1,
-      pinnedCall: 2,
-      followupCall: 3,
-    });
+    expect(AgentCtor).toHaveBeenCalledTimes(1);
+    expect(getDispatcherFromUndiciCall(1)).toBe(getDispatcherFromUndiciCall(2));
+    expect(getDispatcherFromUndiciCall(2)).toBe(getDispatcherFromUndiciCall(3));
+    expectStickyAutoSelectDispatcher(getDispatcherFromUndiciCall(1));
+    expect(getDispatcherFromUndiciCall(1)?.options?.connect?.family).not.toBe(4);
+    expect(transport.dispatcherAttempts).toHaveLength(1);
     expect(transport.dispatcherAttempts?.[0]?.dispatcherPolicy).toEqual(
       expect.objectContaining({
         mode: "direct",
@@ -465,7 +461,7 @@ describe("resolveTelegramFetch", () => {
     );
   });
 
-  it("arms sticky IPv4 fallback when env proxy init falls back to direct Agent", async () => {
+  it("preserves explicit network config when env proxy init falls back to direct Agent", async () => {
     vi.stubEnv("HTTPS_PROXY", "http://127.0.0.1:7890");
     EnvHttpProxyAgentCtor.mockImplementationOnce(function ThrowingEnvProxyAgent() {
       throw new Error("invalid proxy config");
@@ -474,48 +470,48 @@ describe("resolveTelegramFetch", () => {
 
     expect(undiciFetch).toHaveBeenCalledTimes(3);
     expect(EnvHttpProxyAgentCtor).toHaveBeenCalledTimes(1);
-    expect(AgentCtor).toHaveBeenCalledTimes(2);
-
-    expectPinnedIpv4ConnectDispatcher({
-      firstCall: 1,
-      pinnedCall: 2,
-      followupCall: 3,
-    });
+    expect(AgentCtor).toHaveBeenCalledTimes(1);
+    expect(getDispatcherFromUndiciCall(1)).toBe(getDispatcherFromUndiciCall(2));
+    expect(getDispatcherFromUndiciCall(2)).toBe(getDispatcherFromUndiciCall(3));
+    expectStickyAutoSelectDispatcher(getDispatcherFromUndiciCall(1));
+    expect(getDispatcherFromUndiciCall(1)?.options?.connect?.family).not.toBe(4);
   });
 
-  it("arms sticky IPv4 fallback when NO_PROXY bypasses telegram under env proxy", async () => {
+  it("preserves explicit network config when NO_PROXY bypasses telegram under env proxy", async () => {
     vi.stubEnv("HTTPS_PROXY", "http://127.0.0.1:7890");
     vi.stubEnv("NO_PROXY", "api.telegram.org");
     await runDefaultStickyIpv4FallbackProbe();
 
     expect(undiciFetch).toHaveBeenCalledTimes(3);
-    expect(EnvHttpProxyAgentCtor).toHaveBeenCalledTimes(2);
+    expect(EnvHttpProxyAgentCtor).toHaveBeenCalledTimes(1);
     expect(AgentCtor).not.toHaveBeenCalled();
-
-    expectPinnedIpv4ConnectDispatcher({
-      firstCall: 1,
-      pinnedCall: 2,
-      followupCall: 3,
-    });
+    expect(getDispatcherFromUndiciCall(1)).toBe(getDispatcherFromUndiciCall(2));
+    expect(getDispatcherFromUndiciCall(2)).toBe(getDispatcherFromUndiciCall(3));
+    expectStickyAutoSelectDispatcher(getDispatcherFromUndiciCall(1), "proxyTls");
+    expect(getDispatcherFromUndiciCall(1)?.options?.proxyTls?.family).not.toBe(4);
   });
 
-  it("uses no_proxy over NO_PROXY when deciding env-proxy bypass", async () => {
+  it("uses no_proxy over NO_PROXY when preserving explicit env-proxy retry policy", async () => {
     vi.stubEnv("HTTPS_PROXY", "http://127.0.0.1:7890");
     vi.stubEnv("NO_PROXY", "");
     vi.stubEnv("no_proxy", "api.telegram.org");
     await runDefaultStickyIpv4FallbackProbe();
 
-    expect(EnvHttpProxyAgentCtor).toHaveBeenCalledTimes(2);
-    expectPinnedIpv4ConnectDispatcher({ pinnedCall: 2 });
+    expect(EnvHttpProxyAgentCtor).toHaveBeenCalledTimes(1);
+    expect(getDispatcherFromUndiciCall(1)).toBe(getDispatcherFromUndiciCall(2));
+    expect(getDispatcherFromUndiciCall(2)).toBe(getDispatcherFromUndiciCall(3));
+    expectStickyAutoSelectDispatcher(getDispatcherFromUndiciCall(1), "proxyTls");
   });
 
-  it("matches whitespace and wildcard no_proxy entries like EnvHttpProxyAgent", async () => {
+  it("matches whitespace and wildcard no_proxy entries while preserving explicit retry policy", async () => {
     vi.stubEnv("HTTPS_PROXY", "http://127.0.0.1:7890");
     vi.stubEnv("no_proxy", "localhost *.telegram.org");
     await runDefaultStickyIpv4FallbackProbe();
 
-    expect(EnvHttpProxyAgentCtor).toHaveBeenCalledTimes(2);
-    expectPinnedIpv4ConnectDispatcher({ pinnedCall: 2 });
+    expect(EnvHttpProxyAgentCtor).toHaveBeenCalledTimes(1);
+    expect(getDispatcherFromUndiciCall(1)).toBe(getDispatcherFromUndiciCall(2));
+    expect(getDispatcherFromUndiciCall(2)).toBe(getDispatcherFromUndiciCall(3));
+    expectStickyAutoSelectDispatcher(getDispatcherFromUndiciCall(1), "proxyTls");
   });
 
   it("fails closed when explicit proxy dispatcher initialization fails", async () => {
@@ -562,7 +558,7 @@ describe("resolveTelegramFetch", () => {
     );
   });
 
-  it("retries once and then keeps sticky IPv4 dispatcher for subsequent requests", async () => {
+  it("retries on the same configured dispatcher when network policy is explicit", async () => {
     primeStickyFallbackRetry("ETIMEDOUT");
 
     const resolved = resolveTelegramFetchOrThrow(undefined, {
@@ -584,19 +580,46 @@ describe("resolveTelegramFetch", () => {
     expect(secondDispatcher).toBeDefined();
     expect(thirdDispatcher).toBeDefined();
 
-    expect(firstDispatcher).not.toBe(secondDispatcher);
+    expect(firstDispatcher).toBe(secondDispatcher);
     expect(secondDispatcher).toBe(thirdDispatcher);
 
     expectStickyAutoSelectDispatcher(firstDispatcher);
-    expect(secondDispatcher?.options?.connect).toEqual(
-      expect.objectContaining({
-        family: 4,
-        autoSelectFamily: false,
-      }),
-    );
+    expect(secondDispatcher?.options?.connect?.family).not.toBe(4);
   });
 
-  it("escalates from IPv4 fallback to pinned Telegram IP and keeps it sticky", async () => {
+  it("preserves explicit network config instead of arming sticky IPv4 fallback", async () => {
+    undiciFetch
+      .mockRejectedValueOnce(buildFetchFallbackError("ETIMEDOUT"))
+      .mockResolvedValueOnce({ ok: true } as Response);
+
+    const resolved = resolveTelegramFetchOrThrow(undefined, {
+      network: {
+        autoSelectFamily: true,
+        dnsResultOrder: "verbatim",
+      },
+    });
+
+    await resolved("https://api.telegram.org/botx/sendMessage");
+
+    expect(undiciFetch).toHaveBeenCalledTimes(2);
+
+    const firstDispatcher = getDispatcherFromUndiciCall(1);
+    const secondDispatcher = getDispatcherFromUndiciCall(2);
+
+    expect(firstDispatcher).toBeDefined();
+    expect(secondDispatcher).toBeDefined();
+    expect(firstDispatcher).toBe(secondDispatcher);
+    expect(firstDispatcher?.options?.connect).toEqual(
+      expect.objectContaining({
+        autoSelectFamily: true,
+        autoSelectFamilyAttemptTimeout: 300,
+      }),
+    );
+    expect(firstDispatcher?.options?.connect?.family).not.toBe(4);
+    expect(firstDispatcher?.options?.connect?.lookup).toBeTypeOf("function");
+  });
+
+  it("does not escalate to pinned Telegram IP when explicit network config is present", async () => {
     undiciFetch
       .mockRejectedValueOnce(buildFetchFallbackError("ETIMEDOUT"))
       .mockRejectedValueOnce(buildFetchFallbackError("EHOSTUNREACH"))
@@ -610,18 +633,21 @@ describe("resolveTelegramFetch", () => {
       },
     });
 
-    await resolved("https://api.telegram.org/botx/sendMessage");
+    await expect(resolved("https://api.telegram.org/botx/sendMessage")).rejects.toThrow(
+      "fetch failed",
+    );
     await resolved("https://api.telegram.org/botx/sendChatAction");
 
-    expect(undiciFetch).toHaveBeenCalledTimes(4);
+    expect(undiciFetch).toHaveBeenCalledTimes(3);
 
+    const firstDispatcher = getDispatcherFromUndiciCall(1);
     const secondDispatcher = getDispatcherFromUndiciCall(2);
     const thirdDispatcher = getDispatcherFromUndiciCall(3);
-    const fourthDispatcher = getDispatcherFromUndiciCall(4);
 
-    expect(secondDispatcher).not.toBe(thirdDispatcher);
-    expect(thirdDispatcher).toBe(fourthDispatcher);
-    expectPinnedFallbackIpDispatcher(3);
+    expect(firstDispatcher).toBe(secondDispatcher);
+    expect(secondDispatcher).toBe(thirdDispatcher);
+    expectStickyAutoSelectDispatcher(firstDispatcher);
+    expect(firstDispatcher?.options?.connect?.family).not.toBe(4);
   });
 
   it("preserves caller-provided dispatcher across fallback retry", async () => {

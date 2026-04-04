@@ -84,6 +84,19 @@ const TELEGRAM_TRANSPORT_FALLBACK_RULES: readonly TelegramTransportFallbackRule[
   },
 ];
 
+function hasExplicitTelegramNetworkPreference(network?: TelegramNetworkConfig): boolean {
+  const autoSelectDecision = resolveTelegramAutoSelectFamilyDecision({ network });
+  if (
+    autoSelectDecision.source === "config" ||
+    autoSelectDecision.source?.startsWith("env:") === true
+  ) {
+    return true;
+  }
+
+  const dnsDecision = resolveTelegramDnsResultOrderDecision({ network });
+  return dnsDecision.source === "config" || dnsDecision.source?.startsWith("env:") === true;
+}
+
 function normalizeDnsResultOrder(value: string | null): TelegramDnsResultOrder | null {
   if (value === "ipv4first" || value === "verbatim") {
     return value;
@@ -480,6 +493,7 @@ export function resolveTelegramTransport(
   proxyFetch?: typeof fetch,
   options?: { network?: TelegramNetworkConfig },
 ): TelegramTransport {
+  const explicitNetworkPreference = hasExplicitTelegramNetworkPreference(options?.network);
   const autoSelectDecision = resolveTelegramAutoSelectFamilyDecision({
     network: options?.network,
   });
@@ -514,8 +528,9 @@ export function resolveTelegramTransport(
   const defaultDispatcher = createTelegramDispatcher(defaultDispatcherResolution.policy);
   const shouldBypassEnvProxy = shouldBypassEnvProxyForTelegramApi();
   const allowStickyFallback =
-    defaultDispatcher.mode === "direct" ||
-    (defaultDispatcher.mode === "env-proxy" && shouldBypassEnvProxy);
+    !explicitNetworkPreference &&
+    (defaultDispatcher.mode === "direct" ||
+      (defaultDispatcher.mode === "env-proxy" && shouldBypassEnvProxy));
   const fallbackDispatcherPolicy = allowStickyFallback
     ? resolveTelegramDispatcherPolicy({
         autoSelectFamily: false,
@@ -550,6 +565,15 @@ export function resolveTelegramTransport(
 
     if (!shouldUseTelegramTransportFallback(err)) {
       throw err;
+    }
+    if (explicitNetworkPreference) {
+      log.warn(
+        "fetch retry: preserving explicit Telegram network config instead of enabling sticky IPv4 fallback",
+      );
+      return sourceFetch(
+        input,
+        withDispatcherIfMissing(init, transportAttempts[startIndex].createDispatcher()),
+      );
     }
     if (callerProvidedDispatcher) {
       return sourceFetch(input, init ?? {});
