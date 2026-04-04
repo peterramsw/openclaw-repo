@@ -211,6 +211,10 @@ function createStreamFnWithExtraParams(
   if (typeof extraParams.maxTokens === "number") {
     streamParams.maxTokens = extraParams.maxTokens;
   }
+  const injectedTopPFromExtraParams =
+    typeof extraParams.topP === "number" ? extraParams.topP : undefined;
+  const injectedPresencePenaltyFromExtraParams =
+    typeof extraParams.presencePenalty === "number" ? extraParams.presencePenalty : undefined;
   const transport = resolveSupportedTransport(extraParams.transport);
   if (transport) {
     streamParams.transport = transport;
@@ -229,7 +233,11 @@ function createStreamFnWithExtraParams(
     streamParams.cacheRetention = cacheRetention;
   }
 
-  if (Object.keys(streamParams).length === 0) {
+  if (
+    Object.keys(streamParams).length === 0 &&
+    injectedTopPFromExtraParams === undefined &&
+    injectedPresencePenaltyFromExtraParams === undefined
+  ) {
     return undefined;
   }
 
@@ -237,9 +245,38 @@ function createStreamFnWithExtraParams(
 
   const underlying = baseStreamFn ?? streamSimple;
   const wrappedStreamFn: StreamFn = (model, context, options) => {
+    const originalOnPayload =
+      options && typeof options === "object"
+        ? (options as { onPayload?: unknown }).onPayload
+        : undefined;
+    const injectedTopP =
+      options && typeof options === "object" && (options as { topP?: unknown }).topP !== undefined
+        ? (options as { topP?: unknown }).topP
+        : injectedTopPFromExtraParams;
+    const injectedPresencePenalty =
+      options &&
+      typeof options === "object" &&
+      (options as { presencePenalty?: unknown }).presencePenalty !== undefined
+        ? (options as { presencePenalty?: unknown }).presencePenalty
+        : injectedPresencePenaltyFromExtraParams;
+
     return underlying(model, context, {
       ...streamParams,
       ...options,
+      onPayload: (payload: unknown) => {
+        if (payload && typeof payload === "object") {
+          const obj = payload as Record<string, unknown>;
+          if (typeof injectedTopP === "number" && obj.top_p === undefined) {
+            obj.top_p = injectedTopP;
+          }
+          if (typeof injectedPresencePenalty === "number" && obj.presence_penalty === undefined) {
+            obj.presence_penalty = injectedPresencePenalty;
+          }
+        }
+        if (typeof originalOnPayload === "function") {
+          (originalOnPayload as (p: unknown) => void)(payload);
+        }
+      },
     });
   };
 

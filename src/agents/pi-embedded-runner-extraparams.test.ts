@@ -473,6 +473,40 @@ describe("applyExtraParamsToAgent", () => {
     return payload;
   }
 
+  function runSamplingPayloadMutationCase(params: {
+    applyProvider: string;
+    applyModelId: string;
+    cfg?: Record<string, unknown>;
+    extraParamsOverride?: Record<string, unknown>;
+    options?: (SimpleStreamOptions & { topP?: number; presencePenalty?: number }) | undefined;
+    payload?: Record<string, unknown>;
+  }) {
+    const payload = params.payload ?? {};
+    const baseStreamFn: StreamFn = (model, _context, options) => {
+      options?.onPayload?.(payload, model);
+      return {} as ReturnType<StreamFn>;
+    };
+    const agent = { streamFn: baseStreamFn };
+    applyExtraParamsToAgent(
+      agent,
+      params.cfg as Parameters<typeof applyExtraParamsToAgent>[1],
+      params.applyProvider,
+      params.applyModelId,
+      params.extraParamsOverride,
+    );
+    const context: Context = { messages: [] };
+    void agent.streamFn?.(
+      {
+        api: "openai-completions",
+        provider: params.applyProvider,
+        id: params.applyModelId,
+      } as Model<"openai-completions">,
+      context,
+      params.options ?? {},
+    );
+    return payload;
+  }
+
   function runAnthropicHeaderCase(params: {
     cfg: Record<string, unknown>;
     modelId: string;
@@ -658,6 +692,58 @@ describe("applyExtraParamsToAgent", () => {
     });
 
     expect(payload.parallel_tool_calls).toBe(false);
+  });
+
+  it("injects top_p and presence_penalty for openai-completions payloads when configured", () => {
+    const payload = runSamplingPayloadMutationCase({
+      applyProvider: "openai",
+      applyModelId: "gpt-4.1",
+      cfg: {
+        agents: {
+          defaults: {
+            models: {
+              "openai/gpt-4.1": {
+                params: {
+                  topP: 0.75,
+                  presencePenalty: 0.4,
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    expect(payload.top_p).toBe(0.75);
+    expect(payload.presence_penalty).toBe(0.4);
+  });
+
+  it("preserves request-level top_p and presence_penalty over configured defaults", () => {
+    const payload = runSamplingPayloadMutationCase({
+      applyProvider: "openai",
+      applyModelId: "gpt-4.1",
+      cfg: {
+        agents: {
+          defaults: {
+            models: {
+              "openai/gpt-4.1": {
+                params: {
+                  topP: 0.75,
+                  presencePenalty: 0.4,
+                },
+              },
+            },
+          },
+        },
+      },
+      options: {
+        topP: 0.91,
+        presencePenalty: 0.2,
+      } as SimpleStreamOptions & { topP: number; presencePenalty: number },
+    });
+
+    expect(payload.top_p).toBe(0.91);
+    expect(payload.presence_penalty).toBe(0.2);
   });
 
   it("injects parallel_tool_calls for openai-responses payloads when configured", () => {
